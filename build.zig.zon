@@ -3,7 +3,12 @@
     .version = "0.0.0",
     .fingerprint = 0xa85461e5afbf9c7b,
     .minimum_zig_version = "0.17.0",
-    .dependencies = .{},
+    .dependencies = .{
+        .charmVM = .{
+            .url = "git+https://github.com/Binaries45/charmVM.git#c45f1ec6a5966fc83d3ccd82e13309a20fdd1e8f",
+            .hash = "charmVM-0.0.0-6-lp2ZdWAAC3s81_kRHyTG4zklNUS9upjR0My6OXdRIr",
+        },
+    },
     .paths = .{
         "build.zig",
         "build.zig.zon",

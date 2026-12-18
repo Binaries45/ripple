@@ -18,6 +18,16 @@ pub fn build(b: *std.Build) void {
 
     b.installArtifact(exe);
 
+    // CHARM VM ---------------------------------
+    const vm_dep = b.dependency("charmVM", .{
+        .target = target,
+        .optimize = optimize,
+    });
+
+    const vm_mod = vm_dep.module("charmVM");
+    exe.root_module.addImport("charmVM", vm_mod);
+    //-------------------------------------------
+        
     const run_step = b.step("run", "Run the app");
 
     const run_cmd = b.addRunArtifact(exe);
