@@ -57,7 +57,7 @@ pub fn main(init: std.process.Init) !void {
         // compile input
         const code = compiler.compile(in) catch |err| switch (err) {
             // TODO : handle errors with proper messages
-            else => {},
+            else => return,
         };
         _ = code;
         
