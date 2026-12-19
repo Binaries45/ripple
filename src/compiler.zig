@@ -321,39 +321,7 @@ pub fn compile(in: [MAX_EXPR_LEN]u8) CompileError![]Instruction {
     var ast: Ast = .{};
     try parse(tokens, &ast);
 
-    for (ast.nodes[0..ast.len], 0..) |node, idx| {
-        std.debug.print("{d:0>3} ", .{idx});
-        switch (node) {
-            .int_lit => |n| std.debug.print("INT : {s}", .{
-                in[tokens[n].start..tokens[n].end]
-            }),
-            .float_lit => |n| std.debug.print("FLOAT : {s}", .{
-                in[tokens[n].start..tokens[n].end]
-            }),
-            .ident => |n| std.debug.print("IDENT : {s}", .{
-                in[tokens[n].start..tokens[n].end]
-            }),
-            .assign => |n| std.debug.print("ASSIGN : {d} {d}", .{
-                n.lhs, n.rhs,
-            }),
-            .add => |n| std.debug.print("ADD : {d} {d}", .{
-                n.lhs, n.rhs,
-            }),
-            .sub => |n| std.debug.print("SUB : {d} {d}", .{
-                n.lhs, n.rhs,
-            }),
-            .mul => |n| std.debug.print("MUL : {d} {d}", .{
-                n.lhs, n.rhs,
-            }),
-            .div => |n| std.debug.print("DIV : {d} {d}", .{
-                n.lhs, n.rhs,
-            }),
-        }
-        std.debug.print("\n", .{});
-    }
-
     // TODO :
-    // [ ] parse token list
     // [ ] validate ast 
     // [ ] check return type
     // [ ] compile into bytecode
