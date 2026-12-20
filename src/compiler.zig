@@ -53,14 +53,13 @@ pub fn compile(in: [MAX_EXPR_LEN]u8, ctx: *Context) CompileError!Code {
     };
 
     const rt = try analyse(&sema, ctx);
-
-    // TODO :
-    // [ ] validate ast 
-    // [ ] check return type
-    // [ ] compile into bytecode
+    // TODO : the memory from here is on the stack and might not work
+    //        properly when ran in the vm, make sure that this memory
+    //        isnt overwritten or freed before the vm is done running
+    const instructions = codegen(&ast, ctx);
 
     return .{
-        .instructions = &.{},
+        .instructions = instructions,
         .result_type = rt,
     };
 }
@@ -262,6 +261,7 @@ const Node = union(NodeTag) {
 const Ast = struct {
     nodes: [MAX_TOKENS]Node = undefined,
     len: u8 = 0,
+    root: u8 = 0,
 };
 
 const Parser = struct {
@@ -317,7 +317,9 @@ const Parser = struct {
 
             _ = p.next();
 
-            const rhs = try p.parsePrecedence(prec);
+            const rhs = try p.parsePrecedence(
+                prec + if (op.tag == .assign) @as(u8, 0) else @as(u8, 1)
+            );
             const pl: Node.Binary = .{ 
                 .lhs = lhs, 
                 .rhs = rhs, 
@@ -344,51 +346,88 @@ fn parse(tokens: [MAX_TOKENS]Token, ast: *Ast) ParseError!void {
         .tokens = tokens,
         .ast = ast,
     };
-    _ = try p.parsePrecedence(1);
+    ast.root = try p.parsePrecedence(1);
+    // TODO : error for trailing tokens that are not used
 }
 //-----------------------------------------------
 
 // SEMA -----------------------------------------
-// sematic rules to check
-// all binary ops must have expressions that produce the same type
-// assignment produces a void value
-// all identifiers used must be defined
-// idk 
-
 const SemanticError = error {
     TypeMismatch,
+    UndefinedVariable,
+    InvalidAssignment,
+    OutOfMemory,
 };
 
 const Sema = struct {
     raw   : [MAX_EXPR_LEN]u8,
     tokens: [MAX_TOKENS]Token,
     ast   : *const Ast,
+
+    fn lexeme(s: *const Sema, t: u8) []const u8 {
+        const token = s.tokens[t];    
+        return s.raw[token.start..token.end];
+    }
 };
 
-fn exprResultType(s: *Sema, ctx: *Context, e: u8) SemanticError!Type {
-    // for assigne
-    switch (s.ast.nodes[e]) {
-        .ident => {
+// TODO : semantic and parsing errors will need to be handled far better,
+// perhaps we return a result type with some error payload that can be
+// more helpful (like the span causing the error).
+fn exprType(s: *const Sema, ctx: *Context, idx: u8) SemanticError!Type {
+    switch (s.ast.nodes[idx]) {
+        .ident => |t| return ctx.types.get(s.lexeme(t)) 
+                      orelse error.UndefinedVariable,
+        .int_lit => return .int,
+        .float_lit => return .float,
+        .add, .sub, .mul, .div => |b| {
+            const l = try exprType(s, ctx, b.lhs); 
+            const r = try exprType(s, ctx, b.rhs); 
+            // TODO : type coercion (int -> float implicitly)
+            //        this can then be handled by simply generating
+            //        some extra isntructions
+            if (l != r) return error.TypeMismatch;
+            return l;
         },
-        .int_lit => {
-        },
-        .float_lit => {
-        },
-        .assign => {
-        },
-        .add => {
-        },
-        .sub => {
-        },
-        .mul => {
-        },
-        .div => {
+        .assign => |b| {
+            const name = switch (s.ast.nodes[b.lhs]) {
+                .ident => |t| s.lexeme(t),
+                else => return error.InvalidAssignment,
+            };
+
+            const r = try exprType(s, ctx, b.rhs);
+
+            if (ctx.types.get(name)) |t| {
+                if (t != r) return error.TypeMismatch;
+            } else {
+                try ctx.setType(name, r);
+            }
+            return .void;
         },
     }
 }
 
-fn analyse(s: *Sema, ctx: *Context) SemanticError!Type {
-    return exprResultType(s, ctx, s.ast.len - 1);
+fn analyse(s: *const Sema, ctx: *Context) SemanticError!Type {
+    // TODO : codegen errors will result in variable with types but
+    // no values, maybe defer actually storing the variables until
+    // codegen succeeds.
+    return exprType(s, ctx, s.ast.root);
 }
 //-----------------------------------------------
 
+// codegen --------------------------------------
+// IMPORTANT 
+// - how will assignment be handled? 
+//   each variable will need to be stored in vm 
+//   stack memory so that it lives between inputs.
+
+fn genInstructions(ast: *Ast, ctx: *Context, n: u8) []Instruction {
+    _ = ast;
+    _ = ctx;
+    _ = n;
+    return &.{};
+}
+
+fn codegen(ast: *Ast, ctx: *Context) []Instruction {
+    return genInstructions(ast, ctx, ast.root);    
+}
+//-----------------------------------------------

@@ -35,6 +35,7 @@ pub fn main(init: std.process.Init) !void {
     //-------------------------------------------
     
     while (true) {
+        // TODO : ansi could made this really nice
         // read input
         try stdout.writeAll("> ");
         try stdout.flush();
@@ -66,7 +67,9 @@ pub fn main(init: std.process.Init) !void {
             // TODO : handle errors with proper messages
             else => return,
         };
-        _ = code;
+        std.debug.print("EXPR RES TYPE : {s}\n", .{
+            @tagName(code.result_type)
+        });
         
         // run input 
         
