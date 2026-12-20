@@ -6,6 +6,8 @@ const cvm = @import("charmVM");
 const compiler = @import("compiler.zig");
 const MAX_EXPR_LEN = compiler.MAX_EXPR_LEN;
 
+const Context = @import("Context.zig");
+
 pub fn main(init: std.process.Init) !void {
     const gpa = init.gpa;
     const io = init.io;
@@ -27,6 +29,11 @@ pub fn main(init: std.process.Init) !void {
     defer vm.deinit(gpa);
     // ------------------------------------------
 
+    // context ----------------------------------
+    var ctx: Context = .init(gpa);
+    defer ctx.deinit();
+    //-------------------------------------------
+    
     while (true) {
         // read input
         try stdout.writeAll("> ");
@@ -55,7 +62,7 @@ pub fn main(init: std.process.Init) !void {
         stdin.toss(1);
 
         // compile input
-        const code = compiler.compile(in) catch |err| switch (err) {
+        const code = compiler.compile(in, &ctx) catch |err| switch (err) {
             // TODO : handle errors with proper messages
             else => return,
         };

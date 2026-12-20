@@ -4,21 +4,66 @@ const std = @import("std");
 const cvm = @import("charmVM");
 const Instruction = cvm.instruction;
 
+const Context = @import("Context.zig");
+
 pub const MAX_EXPR_LEN = 256;
 pub const MAX_TOKENS = MAX_EXPR_LEN / 2 + 1;
 
-pub const CompileError = ParseError;
+pub const CompileError = ParseError || SemanticError;
 
-pub const ResultType = union(enum) {
+pub const Type = enum {
+    /// the resulting value is an integer
     int,
+    /// the resulting value is a floating point number 
+    float,
+    /// the operation performed produced no value 
+    /// and is likely storing one instead
+    void,
 };
 
 pub const Code = struct {
     /// the compiled instructions 
     instructions: []Instruction,
     /// the resulting type of the evaluated expression
-    result_type: ResultType,
+    result_type: Type,
 };
+
+/// compile an input expression to charm vm bytecode
+pub fn compile(in: [MAX_EXPR_LEN]u8, ctx: *Context) CompileError!Code {
+    var lexer: Lexer = .{ .src = in };
+    var tokens: [MAX_TOKENS]Token = @splat(Token {
+        .tag   = .eof,
+        .start = 255,
+        .end   = 255,
+    });
+
+    var i: u8 = 0;
+    while (true) : (i += 1) {
+        tokens[i] = nextToken(&lexer);
+        if (tokens[i].tag == .eof) break;
+    }
+
+    var ast: Ast = .{};
+    try parse(tokens, &ast);
+
+    const sema: Sema = .{
+        .raw = in,
+        .tokens = tokens,
+        .ast = &ast,
+    };
+
+    const rt = try analyse(&sema, ctx);
+
+    // TODO :
+    // [ ] validate ast 
+    // [ ] check return type
+    // [ ] compile into bytecode
+
+    return .{
+        .instructions = &.{},
+        .result_type = rt,
+    };
+}
 
 // TOKENIZATION ---------------------------------
 const TokenTag = enum(u16) {
@@ -284,7 +329,7 @@ const Parser = struct {
                 .sub => .{ .sub = pl },
                 .mul => .{ .mul = pl },
                 .div => .{ .div = pl },
-                else => unreachable, // TODO : error
+                else => unreachable, // TODO : possibly error if needed
             });
         }
 
@@ -303,30 +348,47 @@ fn parse(tokens: [MAX_TOKENS]Token, ast: *Ast) ParseError!void {
 }
 //-----------------------------------------------
 
-/// compile an input expression to charm vm bytecode
-pub fn compile(in: [MAX_EXPR_LEN]u8) CompileError![]Instruction {
-    var lexer: Lexer = .{ .src = in };
-    var tokens: [MAX_TOKENS]Token = @splat(Token {
-        .tag   = .eof,
-        .start = 255,
-        .end   = 255,
-    });
+// SEMA -----------------------------------------
+// sematic rules to check
+// all binary ops must have expressions that produce the same type
+// assignment produces a void value
+// all identifiers used must be defined
+// idk 
 
-    var i: u8 = 0;
-    while (true) : (i += 1) {
-        tokens[i] = nextToken(&lexer);
-        if (tokens[i].tag == .eof) break;
+const SemanticError = error {
+    TypeMismatch,
+};
+
+const Sema = struct {
+    raw   : [MAX_EXPR_LEN]u8,
+    tokens: [MAX_TOKENS]Token,
+    ast   : *const Ast,
+};
+
+fn exprResultType(s: *Sema, ctx: *Context, e: u8) SemanticError!Type {
+    // for assigne
+    switch (s.ast.nodes[e]) {
+        .ident => {
+        },
+        .int_lit => {
+        },
+        .float_lit => {
+        },
+        .assign => {
+        },
+        .add => {
+        },
+        .sub => {
+        },
+        .mul => {
+        },
+        .div => {
+        },
     }
-
-    var ast: Ast = .{};
-    try parse(tokens, &ast);
-
-    // TODO :
-    // [ ] validate ast 
-    // [ ] check return type
-    // [ ] compile into bytecode
-    // [ ] return bytecode
-
-
-    return &.{};
 }
+
+fn analyse(s: *Sema, ctx: *Context) SemanticError!Type {
+    return exprResultType(s, ctx, s.ast.len - 1);
+}
+//-----------------------------------------------
+
