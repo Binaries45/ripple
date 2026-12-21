@@ -25,7 +25,7 @@ pub fn main(init: std.process.Init) !void {
     //-------------------------------------------
 
     // vm ---------------------------------------
-    const vm = try cvm.VM.init(gpa);
+    var vm = try cvm.VM.init(gpa);
     defer vm.deinit(gpa);
     // ------------------------------------------
 
@@ -67,15 +67,20 @@ pub fn main(init: std.process.Init) !void {
             // TODO : handle errors with proper messages
             else => return,
         };
-        std.debug.print("EXPR RES TYPE : {s}\n", .{
-            @tagName(code.result_type)
-        });
+        defer ctx.gpa.free(code.instructions);
         
-        // run input 
-        
+        // run input
+        vm.run(code.instructions);
+
         // print result 
-        
-        // reset input buffer
+        switch (code.result_type) {
+            .void => {},
+            .int => std.debug.print("{d}\n", .{@as(i64, @bitCast(vm.regs[1]))}),
+            .float => std.debug.print("{d}\n", .{@as(f64, @bitCast(vm.regs[1]))}),
+        }
+
+        // reset
         @memset(&in, 0);
+        vm.pc = 0;
     }
 }

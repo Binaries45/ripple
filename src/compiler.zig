@@ -1,15 +1,21 @@
 
 const std = @import("std");
+const ArrayList = std.ArrayList;
 
 const cvm = @import("charmVM");
-const Instruction = cvm.instruction;
+const inst = cvm.instruction;
+const Instruction = inst.Instruction;
+const Op = inst.Op;
+const Payload = inst.Payload;
 
 const Context = @import("Context.zig");
 
 pub const MAX_EXPR_LEN = 256;
 pub const MAX_TOKENS = MAX_EXPR_LEN / 2 + 1;
 
-pub const CompileError = ParseError || SemanticError;
+pub const CompileError = ParseError 
+                         || SemanticError 
+                         || CodegenError;
 
 pub const Type = enum {
     /// the resulting value is an integer
@@ -56,7 +62,7 @@ pub fn compile(in: [MAX_EXPR_LEN]u8, ctx: *Context) CompileError!Code {
     // TODO : the memory from here is on the stack and might not work
     //        properly when ran in the vm, make sure that this memory
     //        isnt overwritten or freed before the vm is done running
-    const instructions = codegen(&ast, ctx);
+    const instructions = try codegen(&sema, ctx);
 
     return .{
         .instructions = instructions,
@@ -375,8 +381,11 @@ const Sema = struct {
 // more helpful (like the span causing the error).
 fn exprType(s: *const Sema, ctx: *Context, idx: u8) SemanticError!Type {
     switch (s.ast.nodes[idx]) {
-        .ident => |t| return ctx.types.get(s.lexeme(t)) 
-                      orelse error.UndefinedVariable,
+        .ident => |t| {
+            const variable = ctx.get(s.lexeme(t));
+            if (variable) |v| return v.ty;
+            return error.UndefinedVariable;
+        },
         .int_lit => return .int,
         .float_lit => return .float,
         .add, .sub, .mul, .div => |b| {
@@ -396,10 +405,10 @@ fn exprType(s: *const Sema, ctx: *Context, idx: u8) SemanticError!Type {
 
             const r = try exprType(s, ctx, b.rhs);
 
-            if (ctx.types.get(name)) |t| {
-                if (t != r) return error.TypeMismatch;
+            if (ctx.get(name)) |v| {
+                if (v.ty != r) return error.TypeMismatch;
             } else {
-                try ctx.setType(name, r);
+                _ = try ctx.declare(name, r);
             }
             return .void;
         },
@@ -415,19 +424,180 @@ fn analyse(s: *const Sema, ctx: *Context) SemanticError!Type {
 //-----------------------------------------------
 
 // codegen --------------------------------------
-// IMPORTANT 
-// - how will assignment be handled? 
-//   each variable will need to be stored in vm 
-//   stack memory so that it lives between inputs.
+const CodegenError = error {
+    NoMoreRegisters,
+    IntLiteralTooLarge,
+    UndefinedVariable,
+    OutOfMemory,
+};
 
-fn genInstructions(ast: *Ast, ctx: *Context, n: u8) []Instruction {
-    _ = ast;
-    _ = ctx;
-    _ = n;
-    return &.{};
-}
+// context for codegen
+const CG = struct {
+    s   : *const Sema,
+    ctx : *Context,
+    out : ArrayList(Instruction) = .empty,
+    next: u8 = 1,
 
-fn codegen(ast: *Ast, ctx: *Context) []Instruction {
-    return genInstructions(ast, ctx, ast.root);    
+    fn alloc(cg: *CG) CodegenError!u5 {
+        if (cg.next > std.math.maxInt(u5)) return error.NoMoreRegisters;
+        defer cg.next += 1;
+        return @intCast(cg.next);
+    }
+
+    fn free(cg: *CG, r: u5) void {
+        std.debug.assert(@as(u8, r) + 1 == cg.next);
+        cg.next -= 1;
+    }
+
+    fn emit(cg: *CG, op: Op, pl: Payload) !void {
+        try cg.out.append(cg.ctx.gpa, .{
+            .op = op,
+            .pl = pl,
+        });
+    }
+
+    fn emitR(cg: *CG, op: Op, ra: u5, rb: u5, rd: u5) !void {
+        try cg.emit(op, .{ .register = .{
+            .imm = 0,
+            .ra = ra,
+            .rb = rb,
+            .rd = rd,
+            .size = 1,
+        }});
+    }
+    
+    fn emitI(cg: *CG, op: Op, ra: u5, rd: u5, imm: u14) !void {
+        try cg.emit(op, .{ .immediate = .{
+            .ra = ra,
+            .rd = rd,
+            .imm = imm,
+        }});
+    }
+    
+    fn emitS(cg: *CG, op: Op, ra: u5, rb: u5, imm: u14) !void {
+        try cg.emit(op, .{ .store = .{
+            .ra = ra,
+            .rb = rb,
+            .imm = imm,
+        }});
+    }
+    
+    fn emitB(cg: *CG, op: Op, ra: u5, rb: u5, imm: u14) !void {
+        try cg.emit(op, .{ .branch = .{
+            .ra = ra,
+            .rb = rb,
+            .imm = imm,
+        }});
+    }
+    
+    fn emitJ(cg: *CG, op: Op, rd: u5, imm: i19) !void {
+        try cg.emit(op, .{ .jump = .{
+            .imm = imm,
+            .rd = rd,
+        }});
+    }
+    
+    fn emitU(cg: *CG, op: Op, rd: u5, imm: u18) !void {
+        try cg.emit(op, .{ .upper = .{
+            .imm = imm,
+            .rd = rd,
+        }});
+    }
+
+    /// emit a load instruction specifically for variables, 
+    /// this loads a full word from the stack with no offset register
+    fn emitLoad(cg: *CG, rd: u5, addr: u14) !void {
+        try cg.emitI(.lw, 0, rd, addr);
+    }
+
+    /// emit a store instruction for a variable,
+    /// this stores a full word on the stack with no offset register
+    fn emitStore(cg: *CG, src: u5, addr: u14) !void {
+        try cg.emitS(.sw, 0, src, addr);
+    }
+
+    /// load a 64 bit const 
+    fn emitLiteral(cg: *CG, rd: u5, v: u64) !void {
+        // small immediate
+        if (v < std.math.maxInt(u14)) {
+            return cg.emitI(.lsi, 0, rd, @intCast(v));
+        }
+
+        // 32 bit immediate
+        if (v < std.math.maxInt(u32)) {
+            try cg.emitU(.lui, rd, @intCast(v >> 14));
+            const low: u14 = @truncate(v);
+            if (low != 0) {
+                const tmp = try cg.alloc();
+                defer cg.free(tmp);
+
+                try cg.emitI(.lsi, 0, rd, low);
+                try cg.emitR(.add, rd, tmp, rd);
+            }
+            return;
+        }
+
+        @panic("64 bit literals not yet supported");
+    }
+
+    fn gen(cg: *CG, node: u8) CodegenError!?u5 {
+        switch (cg.s.ast.nodes[node]) {
+            .int_lit => |t| {
+                const v = std.fmt.parseInt(i64, cg.s.lexeme(t), 10) catch 
+                    return error.IntLiteralTooLarge;
+                const rd = try cg.alloc();
+                try cg.emitLiteral(rd, @bitCast(v));
+                return rd;
+            },
+            .float_lit => unreachable, // TODO : support float in cvm
+            .ident => |t| {
+                // lookup type, 
+                // allocate register, 
+                // emit load based on type
+                const v = cg.ctx.get(cg.s.lexeme(t)) orelse 
+                    return error.UndefinedVariable;
+                const rd = try cg.alloc();
+                try cg.emitLoad(rd, v.addr);
+                return rd;
+            },
+            inline 
+            .add, 
+            .sub, 
+            .mul, 
+            .div => |b, t| {
+                const ra = (try cg.gen(b.lhs)).?;
+                const rb = (try cg.gen(b.rhs)).?;
+                // TODO : the @field trick will only work for binary ops that
+                // have a node tag matching the instruction name. 
+                // Other instructions will need a function mapping 
+                // them to a series of instructions.
+                try cg.emitR(@field(Op, @tagName(t)), ra, rb, ra);
+                cg.free(rb);
+                return ra;
+            },
+            .assign => |b| {
+                const name = cg.s.ast.nodes[b.lhs].ident;
+                const v = cg.ctx.get(cg.s.lexeme(name)) orelse
+                    return error.UndefinedVariable;
+                const r = (try cg.gen(b.rhs)).?;
+                try cg.emitStore(r, v.addr);
+                cg.free(r);
+                return null;
+            }
+        }
+    }
+};
+
+fn codegen(s: *const Sema, ctx: *Context) CodegenError![]Instruction {
+    var cg: CG = .{
+        .s = s,
+        .ctx = ctx,
+    };
+    errdefer cg.out.deinit(ctx.gpa);
+
+    if (try cg.gen(s.ast.root)) |r| std.debug.assert(r == 1);
+    try cg.emit(.hlt, .{ .raw = 0 });
+
+    return cg.out.toOwnedSlice(ctx.gpa);
 }
 //-----------------------------------------------

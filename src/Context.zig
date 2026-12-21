@@ -6,43 +6,56 @@ const Allocator = std.mem.Allocator;
 const compiler = @import("compiler.zig");
 const Type = compiler.Type;
 
-pub const Value = union {
-    void: void,
-    int: i64,
-    float: f64,
-    // function, ptr, ...
+pub const Var = struct {
+    ty  : compiler.Type,
+    addr: u14,
 };
 
 gpa: Allocator,
 // TODO : we will have to store vm stack pointers or offsets to allow variables to be loaded after being set
 /// map of all variables and their types
-types: std.StringHashMapUnmanaged(compiler.Type),
-/// map of all variables and their values 
-values: std.StringHashMapUnmanaged(Value),
+variables: std.StringHashMapUnmanaged(Var),
+/// next address to store a variable
+next_addr: u15 = 0,
+
+pub const ContextError = error {
+    OutOfMemory,
+};
 
 pub fn init(gpa: Allocator) @This() {
     return .{
-        .gpa = gpa,
-        .types = .empty,
-        .values = .empty,
+        .gpa       = gpa,
+        .variables = .empty,
     };
 }
 
 pub fn deinit(c: *@This()) void {
-    c.types.deinit(c.gpa);
-    c.values.deinit(c.gpa);
+    var it = c.variables.keyIterator();
+    while (it.next()) |k| c.gpa.free(k.*);
+    c.variables.deinit(c.gpa);
 }
 
-/// set or add a variable and its type
-pub fn setType(s: *@This(), name: []const u8, t: Type) !void {
-    const gp = try s.types.getOrPut(s.gpa, name);
-    if (!gp.found_existing) {
-        gp.key_ptr.* = try s.gpa.dupe(u8, name);
-    }
-    gp.value_ptr.* = t;
+/// declare a variable and return its info from the context
+pub fn declare(c: *@This(), name: []const u8, t: Type) ContextError!Var {
+    if (c.variables.get(name)) |v| return v;
+    if (c.next_addr > std.math.maxInt(u14)) return error.OutOfMemory;
+
+    const k = try c.gpa.dupe(u8, name);
+    errdefer c.gpa.free(k);
+
+    const v: Var = .{
+        .ty = t,
+        .addr = @intCast(c.next_addr),
+    };
+    try c.variables.put(c.gpa, k, v);
+    
+    // TODO : bumps up by one word, eventual types may take up two words
+    // and this will need a fix
+    c.next_addr += 1;
+    return v;
 }
 
-/// set or add a variable and its value
-pub fn setValue(s: *@This(), name: []const u8, v: Value) !void {
-    try s.values.put(s.gpa, name, v);
+/// get a variable by its name
+pub fn get(c: @This(), name: []const u8) ?Var {
+    return c.variables.get(name);
 }
